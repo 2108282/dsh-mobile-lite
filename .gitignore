@@ -8,3 +8,4 @@ patches/inspection/
 patches/deployment.json
 patches/verification.json
 patches/inspect-reconnect.mjs
+patches/command-menu-focus.local/
