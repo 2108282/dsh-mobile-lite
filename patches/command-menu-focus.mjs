@@ -11,7 +11,7 @@ export const packageName = '@deepseek-ai/dsh-client-ui-conversation'
 export const local = fileURLToPath(new URL('./command-menu-focus.local/', import.meta.url))
 const packageRoot = path.join(install, 'node_modules', packageName)
 const manifestPath = path.join(local, 'deployment.json')
-const relatives = ['src/client/skeleton/InputBar.tsx', 'lib/client.js']
+const relatives = ['src/client/skeleton/InputBar.tsx', 'lib/client.js', 'src/client/input/editor/ComposerContentEditable.tsx']
 const marker = 'dsh-mobile-lite: command-menu-focus'
 export const mobileGate = `typeof document !== 'undefined' && typeof window !== 'undefined' && document.querySelector('style[data-plugin-css="dsh-mobile-lite-styles"]') !== null && window.matchMedia('(max-width: 1023px) and (pointer: coarse)').matches`
 export const hash = value => crypto.createHash('sha256').update(value).digest('hex')
@@ -37,7 +37,7 @@ export function findOne(root, predicate) {
   return matches[0]
 }
 
-export function transform(text, file) {
+export function transformCommandMenu(text, file) {
   if (text.includes(marker)) throw new Error(`Already patched without a matching deployment record: ${file}`)
   const source = parse(text, file)
   const js = file.endsWith('.js')
@@ -106,6 +106,56 @@ export function transform(text, file) {
   }
   parse(result, file)
   return result
+}
+
+// setRootElement synchronously reconciles a retained selection, outside normal
+// editor.update transforms. Suppress that one reconciliation through the public
+// editability API; never clear the model selection or change focus()/keymaps.
+export function transformRootBinding(text, file) {
+  const rootMarker = 'dsh-mobile-lite: editor-root-focus'
+  if (text.includes(rootMarker)) throw new Error(`Already patched root binding: ${file}`)
+  const source = parse(text, file)
+  const owner = findOne(source, node => ts.isFunctionDeclaration(node)
+    && node.name?.getText(source) === 'ComposerContentEditable')
+  const bind = findOne(owner, node => ts.isCallExpression(node)
+    && node.expression.getText(source) === 'editor.setRootElement'
+    && node.arguments.length === 1 && node.arguments[0].getText(source) === 'el')
+  const effect = bind.parent.parent
+  if (!ts.isBlock(effect) || !ts.isArrowFunction(effect.parent)
+    || effect.statements.length !== 4) throw new Error('Unexpected root binding lifecycle')
+  const expected = '{const el = ref.current; if (editor === null || el === null) return; editor.setRootElement(el); return () => { editor.setRootElement(null) }}'
+  const normalize = value => value.replace(/[\s;]/g, '')
+  if (normalize(effect.getText(source)) !== normalize(expected)) {
+    throw new Error('Root binding changed; refusing to replace lifecycle')
+  }
+  const replacement = `{
+    /* ${rootMarker} */
+    const el = ref.current;
+    if (editor === null || el === null) return;
+    if (${mobileGate}) {
+      // The resident div can still belong to the previous Session's focus.
+      if (el.ownerDocument.activeElement === el) el.blur();
+      const wasEditable = editor.isEditable();
+      editor.setEditable(false);
+      try { editor.setRootElement(el); }
+      finally { editor.setEditable(wasEditable); }
+    } else {
+      editor.setRootElement(el);
+    }
+    return () => {
+      if ((${mobileGate}) && el.ownerDocument.activeElement === el) el.blur();
+      editor.setRootElement(null);
+    };
+  }`
+  const result = text.slice(0, effect.getStart(source)) + replacement + text.slice(effect.end)
+  parse(result, file)
+  return result
+}
+
+export function transform(text, file) {
+  if (file.endsWith('ComposerContentEditable.tsx')) return transformRootBinding(text, file)
+  const result = transformCommandMenu(text, file)
+  return file.endsWith('.js') ? transformRootBinding(result, file) : result
 }
 
 function checkVersion() {
@@ -190,7 +240,7 @@ function runLocked(mode) {
     fs.writeFileSync(staged, plan.result)
   }
   if (mode !== '--apply') {
-    console.log('Staged two files. Installed DSH files unchanged.')
+    console.log(`Staged ${plans.length} files. Installed DSH files unchanged.`)
     return
   }
   if (record && plans.every(plan => hash(fs.readFileSync(plan.target)) === hash(plan.result))) {
@@ -214,7 +264,7 @@ function runLocked(mode) {
   fs.writeFileSync(manifestPath, JSON.stringify(manifest, null, 2) + '\n')
   for (const plan of plans) writeChecked(plan.target, plan.result, plan.expected)
   fs.writeFileSync(manifestPath, JSON.stringify({ ...manifest, state: 'applied' }, null, 2) + '\n')
-  console.log('Applied two files. Reload the mobile plugin to publish the bundle, then refresh the existing page.')
+  console.log(`Applied ${plans.length} files. Reload the mobile plugin to publish the bundle, then refresh the existing page.`)
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) run(process.argv[2])

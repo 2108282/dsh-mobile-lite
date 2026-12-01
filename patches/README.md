@@ -1,5 +1,29 @@
 # 同会话短暂重连：保留最后成功显示
 
+## 历史会话编辑器焦点补丁（1.0.11）
+
+仅支持 **DSH 0.2.3-alpha.3**。本版在同一 `command-menu-focus.mjs` 部署事务中保留 1.0.10 菜单补丁，并增加 `ComposerContentEditable.tsx` 及对应 `lib/client.js` 的绑定保护；不叠加第二份浏览器产物备份。
+
+Session 复用的 Lexical 编辑器保留模型选区；`setRootElement` 绑定 DOM 时会直接提交完整重绘，绕过普通编辑器 update 的外部选区保护。同步 DOM 选区可能使 Android WebView 聚焦输入框并唤起输入法。移动插件样式存在且匹配 `(max-width: 1023px) and (pointer: coarse)` 时，本补丁在绑定前移除输入节点自身继承的焦点，保存编辑能力、暂时关闭编辑能力完成 root 绑定，再用 `finally` 恢复。原有 editable prop 同步 effect 保持不变。解绑时仅移除该输入节点自身的焦点；不抢其他控件焦点，不清除模型选区、草稿和撤销历史，不修改用户点击输入框及键盘导航的处理器。桌面和插件停用时沿用原绑定路径。
+
+本实现针对当前 Composer 使用的节点；未使用 Lexical named slots。未来增加 named slots 或升级宿主时，须重新检查 `setEditable` 是否会额外触发选区同步。仅跳过 selection focus 的 tag 不足以阻止 Chromium 设置 DOM 选区时的隐式聚焦；提前进行空 update 的 tag 也可能在 root 绑定前被消费。
+
+升级本机已有 1.0.10 部署时，先运行未修改旧脚本的 `--restore`，核对所有目标回到记录的 `before`，再完整归档旧脚本、部署记录、`originals/`、`staged/` 和验证记录。本次归档在 `command-menu-focus.local/archive/v1.0.10/`，仍保留更早的 1.0.9 归档。禁止直接改写旧记录的 `after` 绕过检查。无已有部署的安装可直接使用新脚本。
+
+```bash
+npm run patch:command-menu
+npm run test:command-menu
+npm run test:editor-root
+npm run patch:command-menu:apply
+npm run build
+```
+
+随后通过插件管理重新加载移动插件并刷新现有页面。回退仍使用 `node patches/command-menu-focus.mjs --restore`，统一恢复全部三个目标；再重新加载插件并刷新页面。所有原始备份和候选仅存本机，不发布。源码 AST 及布局 effect 的唯一形状必须吻合；版本、哈希和排他锁保护与菜单补丁相同。
+
+自动检查包含 47 项菜单/部署保护检查和 28 项绑定生命周期检查：直接执行真实源码与浏览器产物中的 effect 回调，用测试替身核对绑定顺序、移动/桌面/停用分支、外部焦点、编辑能力恢复、异常恢复和解绑流程，并检查修改范围及语法。它们不能证明 Android 输入法、真实 DOM 选区及非空草稿光标的实机表现。
+
+本机部署：三个安装目标 SHA-256 均吻合新记录，重复 apply 正确返回已应用；原 1.0.10 菜单变换与归档逐字节一致。插件管理重新加载返回 `application: applied`、无警告，Host 入口包含 conversation 的 `clientModules.rebuilt`。构建、`git diff --check` 和 26 文件的发布白名单检查通过。手机前台已切到其他应用，本次未切回或刷新 DSH，因此历史会话重新打开、输入法及非空草稿恢复尚未列为实机通过；返回 DSH 后须刷新现有页面一次再验收。本机详情保存在不发布的 `command-menu-focus.local/verification.json`。
+
 ## 命令菜单焦点补丁（1.0.10）
 
 此补丁独立于下方的旧版重连补丁，仅支持 **DSH 0.2.3-alpha.3**；不要为使用本功能运行旧版重连补丁。

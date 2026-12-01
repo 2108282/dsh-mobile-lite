@@ -5,12 +5,16 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ts from '/usr/local/lib/node_modules/typescript/lib/typescript.js'
-import { buildPlan, findOne, parse, mobileGate, writeChecked, hash, local, run } from './command-menu-focus.mjs'
+import { buildPlan, findOne, parse, mobileGate, writeChecked, hash, local, run, transformCommandMenu, transformRootBinding } from './command-menu-focus.mjs'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log(`ok ${checks} - ${name}`) }
 const plans = buildPlan()
-for (const { relative, original, result } of plans) {
+for (const { relative, original, result: combined } of plans.filter(plan => !plan.relative.endsWith('ComposerContentEditable.tsx'))) {
+  const result = transformCommandMenu(original, relative)
+  check(`${relative}: combined deployment preserves the command-menu patch`, () => {
+    assert.equal(combined, relative.endsWith('.js') ? transformRootBinding(result, relative) : result)
+  })
   const source = parse(result, relative)
   const toggle = findOne(source, node => ts.isVariableDeclaration(node) && node.name.getText(source) === 'onToggleCommandMenu')
   const js = relative.endsWith('.js')
