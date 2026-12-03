@@ -6,6 +6,7 @@ import { installFileUpload } from './effects/file-upload.ts'
 import { installTextWidth } from './effects/text-width.ts'
 import { openFilesPanel } from './components/open-files-panel.ts'
 import { COMPOSER_AND_STATS_CSS } from './styles/styles.ts'
+import { SIDEBAR_MASK_CSS } from './styles/sidebar-mask.ts'
 
 export const inject = ['layout']
 
@@ -17,7 +18,7 @@ export function apply(ctx: ClientContext): void {
     }
     const style = document.createElement('style')
     style.dataset.pluginCss = tagId
-    style.textContent = COMPOSER_AND_STATS_CSS
+    style.textContent = `${COMPOSER_AND_STATS_CSS}\n${SIDEBAR_MASK_CSS}`
     document.head.appendChild(style)
     return () => {
       style.remove()

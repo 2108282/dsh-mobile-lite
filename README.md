@@ -1,5 +1,11 @@
 # DSH Mobile Lite (移动端轻量极简复用插件)
 
+## 1.0.12 更新
+
+左侧栏抽屉打开时，将官方遮罩的底色变为透明并去掉背景模糊；保留遮罩命中区域及官方 `toggleSidebar()` 点击收起逻辑。仅覆盖 `[data-sidebar-drawer] > [data-sidebar-mask]`，不影响其他弹窗遮罩。
+
+样式独立维护于 `src/client/styles/sidebar-mask.ts`，由客户端入口统一注入和清理。本次不需要运行宿主补丁脚本；升级插件并刷新页面后生效。
+
 ## 1.0.11 更新
 
 手机打开历史会话时，恢复草稿和模型光标位置，但不随编辑器挂载自动弹出输入法。修复作用于移动插件启用且匹配 `(max-width: 1023px) and (pointer: coarse)` 的场景：绑定 Session 编辑器时暂时阻止 Lexical 同步 DOM 选区，并移除常驻输入节点继承的焦点；随后立即恢复编辑能力，用户点击输入框仍可正常输入。桌面端和插件停用时保持宿主行为。
@@ -71,6 +77,7 @@ dsh-mobile-lite/
         │   └── reconciler-core.ts        # 极简任务契约接口声明（ReconcilerTask）
         ├── styles/
         │   ├── composer-and-stats.css    # 【提取件】纯 CSS 样式定义
+        │   ├── sidebar-mask.ts           # 左侧栏遮罩透明化，保留官方点击收起
         │   └── styles.ts                 # 将 CSS 包装为 TS 字符串导出
         ├── components/
         │   └── open-files-panel.ts       # 【提取件】右侧 Files 触发器
