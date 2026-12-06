@@ -1,6 +1,7 @@
-import { createElement as h, useEffect, useState } from 'react'
+import { createElement as h, useEffect, useRef, useState } from 'react'
 import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { MOBILE_QUERY } from './phone-chrome.ts'
+import { requestFocusProtection, type FocusProtectionStatus } from './focus-protection.ts'
 
 const STORAGE_KEY = 'dsh-mobile-lite.text-width'
 const FLOW = '[data-chat-flow]:not([data-chat-flow] [data-chat-flow])'
@@ -82,6 +83,79 @@ export function installTextWidth(ctx: ClientContext): void {
     return () => { style?.remove(); style = undefined }
   }, 'dsh-mobile-lite: optional text width stylesheet')
 
+  function FocusProtectionSettings() {
+    const [protection, setProtection] = useState<FocusProtectionStatus>({
+      state: 'checking', enabled: null, message: '正在读取输入法保护状态。',
+    })
+    const [busy, setBusy] = useState(false)
+    const pending = useRef(false)
+    const mounted = useRef(false)
+    const initialRequest = useRef<AbortController | undefined>(undefined)
+    const refresh = async (enabled?: boolean): Promise<void> => {
+      if (pending.current) return
+      initialRequest.current?.abort()
+      pending.current = true
+      setBusy(true)
+      try {
+        const result = await requestFocusProtection(enabled)
+        if (mounted.current) setProtection(result)
+      } catch (error) {
+        if (mounted.current) setProtection({
+          state: 'unknown', enabled: null,
+          message: `${error instanceof Error ? error.message : '无法读取宿主状态。'} 请刷新状态确认后再操作。`,
+        })
+      } finally {
+        pending.current = false
+        if (mounted.current) setBusy(false)
+      }
+    }
+    useEffect(() => {
+      mounted.current = true
+      const controller = new AbortController()
+      initialRequest.current = controller
+      requestFocusProtection(undefined, controller.signal)
+        .then(result => { if (mounted.current && !controller.signal.aborted) setProtection(result) })
+        .catch(() => {
+          if (mounted.current && !controller.signal.aborted) setProtection({
+            state: 'unknown', enabled: null, message: '无法读取宿主状态，请刷新状态重试。',
+          })
+        })
+      return () => { mounted.current = false; controller.abort() }
+    }, [])
+
+    return h('section', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
+      h('h2', { style: { margin: 0, fontSize: '18px' } }, '历史会话与菜单输入法保护'),
+      h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
+        '避免打开历史会话或“+”菜单时自动弹出输入法，点击输入框仍可正常输入。打开时备份并注入，关闭时安全恢复。操作后请刷新页面；此设置作用于当前 DSH 安装。'),
+      h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '40px' } },
+        h('input', {
+          type: 'checkbox', role: 'switch', checked: protection.enabled === true,
+          'aria-checked': protection.enabled === true, 'aria-describedby': 'dsh-mobile-lite-focus-status',
+          disabled: busy || protection.enabled === null,
+          onChange: (event: { currentTarget: { checked: boolean } }) => { void refresh(event.currentTarget.checked) },
+        }), '启用输入法保护'),
+      h('p', {
+        id: 'dsh-mobile-lite-focus-status', role: protection.error || protection.state === 'failed' || protection.state === 'unknown' ? 'alert' : 'status',
+        style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 },
+      }, busy ? '正在处理，请稍候…' : protection.message),
+      typeof protection.retryEnabled === 'boolean' ? h('button', {
+        type: 'button', disabled: busy, onClick: () => { void refresh(protection.retryEnabled) },
+        style: {
+          alignSelf: 'flex-start', font: 'inherit', color: 'var(--dsw-alias-label-primary)',
+          background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l2)',
+          borderRadius: '8px', padding: '8px 12px', minHeight: '40px',
+        },
+      }, '重试生效') : null,
+      h('button', {
+        type: 'button', disabled: busy, onClick: () => { void refresh() },
+        style: {
+          alignSelf: 'flex-start', font: 'inherit', color: 'var(--dsw-alias-label-primary)',
+          background: 'var(--dsw-alias-bg-layer-2)', border: '1px solid var(--dsw-alias-border-l2)',
+          borderRadius: '8px', padding: '8px 12px', minHeight: '40px',
+        },
+      }, '刷新状态'))
+  }
+
   function TextWidthSettings() {
     const [enabled, setEnabled] = useState(preference.enabled)
     const [draft, setDraft] = useState(String(preference.width))
@@ -119,17 +193,10 @@ export function installTextWidth(ctx: ClientContext): void {
     return h('section', {
       style: { display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '680px', paddingBottom: '24px' },
     },
+    h(FocusProtectionSettings),
     h('h2', { style: { margin: 0, fontSize: '18px' } }, '移动端正文宽度'),
     h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
       '默认关闭。打开开关、输入宽度，点击“应用”后生效；关闭开关立即恢复 DSH 布局。设置仅保存在当前浏览器。'),
-    h('p', {
-      style: {
-        margin: 0, padding: '10px 12px', borderLeft: '3px solid var(--dsw-alias-border-l2)',
-        background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6,
-      },
-    },
-      h('strong', { style: { color: 'var(--dsw-alias-label-primary)' } }, '历史会话输入法保护当前未启用。'),
-      '旧保护逻辑仍依赖仅支持 DSH 0.2.3-alpha.3 的宿主补丁；插件没有经过验证的官方自动注入接口，因此不会自行修改 DSH 安装文件。'),
     h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '40px' } },
       h('input', {
         type: 'checkbox', role: 'switch', checked: enabled, 'aria-checked': enabled,

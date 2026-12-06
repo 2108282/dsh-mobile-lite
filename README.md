@@ -1,8 +1,10 @@
 # DSH Mobile Lite (移动端轻量极简复用插件)
 
-## 1.0.13 更新
+## 1.0.14 更新
 
-设置卡片入口名称调整为「Mobile Lite」。现有设置页注明历史会话输入法保护当前未启用及其原因；没有修改 DSH 官方安装文件，也没有更换原输入法处理逻辑。
+在现有「设置 → Mobile Lite」增加“启用输入法保护”开关，保留原有历史会话/菜单焦点处理逻辑。打开开关后备份并注入；关闭时仅在目标和备份哈希仍匹配的情况下恢复原始文件。操作后请刷新页面。正文宽度控制保留在同页，开关状态读取当前 DSH 安装的实际文件，不保存在浏览器中。
+
+已去掉自动注入钩子：安装、启动、模块图更新及打开设置页均不应用补丁。只有显式操作开关才执行，DSH 更新覆盖补丁后需重新打开开关。宿主路径来自当前 `profileContext.installAnchor` 和客户端 bundle 注册；不依赖固定版本字符串，只接受三个目标均唯一且符合预期的 AST 结构。写入采用同目录临时文件校验后原子替换，中途失败回滚前序目标；通过 `clientModules.rebuilt` 更新当前 Host 的资源缓存。状态与操作接口均要求认证。手动回退命令仍保留。结构与接口回归测试不等于 Android 输入法实机验证。
 
 ## 1.0.12 更新
 
@@ -73,7 +75,7 @@ dsh-mobile-lite/
 │   ├── index.js                          # 宿主端编译产物
 │   └── client.js                         # 浏览器端打包产物（90KB 最终交付件）
 └── src/
-    ├── index.ts                          # 宿主端入口（最小空插件）
+    ├── index.ts                          # 宿主端手动保护开关接口（不自动注入）
     └── client/
         ├── index.ts                      # 客户端总装入口（挂载样式、手势与任务）
         ├── runtime.d.ts                  # 本地 ClientContext 类型垫片
@@ -106,7 +108,7 @@ dsh-mobile-lite/
 | **`src/client/effects/phone-chrome.ts`** | 轻量胶水层 | **`AppFrame` 外壳根节点**：<br>`[class*="frame"]:has(> [class*="sidebarCol"])` | **1. 响应式监听**：监听 `(max-width: 1023px) and (pointer: coarse)`。<br>**2. 外壳打标与清理**：匹配移动端时自动在 frame 上设置 `data-mobile-nav="frame"`，使 CSS 选择器精准生效；退出或卸载时自动移除属性。<br>**3. 节点定位**：导出 `getFrame()` 供各组件安全寻址。 |
 | **`src/client/core/reconciler-core.ts`** | 极简类型文件 | 编译期类型 | 导出 `ReconcilerTask` 接口，使 `stats-line.ts` 保持原样而无需引入原工程的调度核心。 |
 | **`src/client/index.ts`** | 客户端总装入口 | DSH Client 运行时 | 声明依赖 `inject: ['layout']`，通过 `ctx.effect` 挂载样式、启动 `statsTask.ensure()` 并调用 `installSidebarSwipe()`。 |
-| **`src/index.ts`** | 宿主端入口 | DSH 服务端 Loader | 纯客户端 UI 插件的标准空入口，保证 DSH 加载器安全注册。 |
+| **`src/index.ts`** | 宿主端入口 | DSH 服务端 Loader | 注册受认证的保护状态读取与开关操作接口；启动不注入，仅显式操作执行原有变换并更新资源缓存。 |
 
 ---
 

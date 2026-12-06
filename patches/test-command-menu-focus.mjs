@@ -5,7 +5,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ts from '/usr/local/lib/node_modules/typescript/lib/typescript.js'
-import { buildPlan, findOne, parse, mobileGate, writeChecked, hash, local, run, transformCommandMenu, transformRootBinding } from './command-menu-focus.mjs'
+import {
+  applyForHost, statusForHost, restoreForHost, buildPlan, findOne, parse, mobileGate, writeChecked, hash, installationLockPath, run,
+  transformCommandMenu, transformRootBinding,
+} from './command-menu-focus.mjs'
 
 let checks = 0
 const check = (name, fn) => { fn(); checks++; console.log(`ok ${checks} - ${name}`) }
@@ -184,14 +187,205 @@ try {
     writeChecked(file, 'patched', hash('external change'))
     assert.equal(fs.readFileSync(file, 'utf8'), 'patched')
   })
+  check('partial temporary write leaves the target intact and cleans the temporary file', () => {
+    const write = fs.writeFileSync
+    fs.writeFileSync = (target, content, ...args) => {
+      if (typeof target === 'number') {
+        write(target, String(content).slice(0, 2), ...args)
+        throw new Error('injected partial write')
+      }
+      return write(target, content, ...args)
+    }
+    try { assert.throws(() => writeChecked(file, 'replacement', hash('patched')), /injected partial write/) }
+    finally { fs.writeFileSync = write }
+    assert.equal(fs.readFileSync(file, 'utf8'), 'patched')
+    assert.deepEqual(fs.readdirSync(temporary), ['target.txt'])
+  })
 } finally {
   fs.rmSync(temporary, { recursive: true })
 }
 check('deployment lock rejects a concurrent operation without touching targets', () => {
-  fs.mkdirSync(local, { recursive: true })
-  const lockPath = path.join(local, '.deployment.lock')
+  const lockPath = installationLockPath()
   const lock = fs.openSync(lockPath, 'wx')
   try { assert.throws(() => run('--restore'), error => error.code === 'EEXIST') }
   finally { fs.closeSync(lock); fs.unlinkSync(lockPath) }
 })
+
+const installFixture = fs.mkdtempSync(path.join(os.tmpdir(), 'dsh-command-menu-install-'))
+try {
+  const installRoot = path.join(installFixture, 'runtime')
+  const packageRoot = path.join(installRoot, 'node_modules', '@deepseek-ai', 'dsh-client-ui-conversation')
+  const stateDir = path.join(installFixture, 'state')
+  const home = path.join(installFixture, 'home')
+  const profileDir = path.join(home, 'profiles', 'test')
+  const hostStateDir = path.join(home, '.dsh-mobile-lite', hash(installRoot).slice(0, 20), 'command-menu-focus')
+  const sourceRoot = '/usr/local/lib/node_modules/@deepseek-ai/dsh/node_modules/@deepseek-ai/dsh-client-ui-conversation'
+  fs.mkdirSync(packageRoot, { recursive: true })
+  fs.mkdirSync(profileDir, { recursive: true })
+  fs.writeFileSync(path.join(installRoot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh', version: '99.0.0-test' }))
+  fs.writeFileSync(path.join(packageRoot, 'package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-client-ui-conversation', version: '99.0.0-test' }))
+  const liveInstall = fs.realpathSync('/usr/local/lib/node_modules/@deepseek-ai/dsh')
+  const liveHome = process.env.DSH_HOME?.trim() || path.join(os.homedir(), '.dsh')
+  const liveState = path.join(liveHome, '.dsh-mobile-lite', hash(liveInstall).slice(0, 20), 'command-menu-focus')
+  const liveManifestPath = path.join(liveState, 'deployment.json')
+  const liveManifest = fs.existsSync(liveManifestPath) ? JSON.parse(fs.readFileSync(liveManifestPath, 'utf8')) : null
+  const originalBytes = new Map()
+  for (const relative of ['src/client/skeleton/InputBar.tsx', 'lib/client.js', 'src/client/input/editor/ComposerContentEditable.tsx']) {
+    const liveEntry = liveManifest?.files?.find(entry => entry.relative === relative)
+    const source = liveEntry?.backup === undefined
+      ? fs.readFileSync(path.join(sourceRoot, relative))
+      : fs.readFileSync(path.join(liveState, liveEntry.backup))
+    const target = path.join(packageRoot, relative)
+    fs.mkdirSync(path.dirname(target), { recursive: true })
+    fs.writeFileSync(target, source)
+    originalBytes.set(relative, source)
+  }
+  const options = { installRoot, packageRoot, stateDir }
+  const hostOptions = {
+    installAnchor: path.join(installRoot, 'package.json'),
+    bundlePath: path.join(packageRoot, 'lib/client.js'), profileDir, home,
+  }
+  check('stage mode detects exact targets and leaves a different DSH version untouched', () => {
+    assert.equal(run(undefined, options).state, 'staged')
+    for (const [relative, bytes] of originalBytes) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+  })
+  check('second target partial write rolls back the first and leaves all original bytes intact', () => {
+    const write = fs.writeFileSync
+    let targetWrites = 0
+    fs.writeFileSync = (target, content, ...args) => {
+      if (typeof target === 'number' && ++targetWrites === 2) {
+        write(target, String(content).slice(0, 128), ...args)
+        throw new Error('injected second target partial write')
+      }
+      return write(target, content, ...args)
+    }
+    try { assert.throws(() => applyForHost(hostOptions), /injected second target partial write/) }
+    finally { fs.writeFileSync = write }
+    assert.equal(targetWrites, 3) // first replacement, second failure, first rollback
+    for (const [relative, bytes] of originalBytes) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+    const record = JSON.parse(fs.readFileSync(path.join(hostStateDir, 'deployment.json'), 'utf8'))
+    assert.equal(record.state, 'rolled-back')
+    assert.deepEqual(record.rollbackFailures, [])
+  })
+  check('final applied record failure rolls back all three targets', () => {
+    const rename = fs.renameSync
+    let injected = false
+    fs.renameSync = (source, target) => {
+      if (target === path.join(hostStateDir, 'deployment.json')
+        && JSON.parse(fs.readFileSync(source, 'utf8')).state === 'applied') {
+        injected = true
+        throw new Error('injected final record failure')
+      }
+      return rename(source, target)
+    }
+    try { assert.throws(() => applyForHost(hostOptions), /injected final record failure/) }
+    finally { fs.renameSync = rename }
+    assert.equal(injected, true)
+    for (const [relative, bytes] of originalBytes) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+    assert.equal(JSON.parse(fs.readFileSync(path.join(hostStateDir, 'deployment.json'), 'utf8')).state, 'rolled-back')
+  })
+  check('explicit Host action applies the original transform without a version allowlist', () => {
+    const result = applyForHost(hostOptions)
+    assert.equal(result.state, 'active')
+    assert.equal(result.changed, true)
+    assert.match(fs.readFileSync(path.join(packageRoot, 'src/client/skeleton/InputBar.tsx'), 'utf8'), /dsh-mobile-lite: command-menu-focus/)
+    assert.match(fs.readFileSync(path.join(packageRoot, 'src/client/input/editor/ComposerContentEditable.tsx'), 'utf8'), /dsh-mobile-lite: editor-root-focus/)
+  })
+  check('explicit Host action is idempotent and does not replace backups', () => {
+    const backup = fs.readFileSync(path.join(home, '.dsh-mobile-lite', hash(installRoot).slice(0, 20), 'command-menu-focus', 'deployment.json'), 'utf8')
+    assert.equal(applyForHost(hostOptions).changed, false)
+    assert.equal(fs.readFileSync(path.join(home, '.dsh-mobile-lite', hash(installRoot).slice(0, 20), 'command-menu-focus', 'deployment.json'), 'utf8'), backup)
+  })
+  check('partial restore write rolls back earlier restored targets to their patched bytes', () => {
+    const before = new Map([...originalBytes].map(([relative]) => [relative, fs.readFileSync(path.join(packageRoot, relative))]))
+    const write = fs.writeFileSync
+    let targetWrites = 0
+    fs.writeFileSync = (target, content, ...args) => {
+      if (typeof target === 'number' && ++targetWrites === 2) {
+        write(target, String(content).slice(0, 128), ...args)
+        throw new Error('injected partial restore write')
+      }
+      return write(target, content, ...args)
+    }
+    try { assert.throws(() => restoreForHost(hostOptions), /injected partial restore write/) }
+    finally { fs.writeFileSync = write }
+    assert.equal(targetWrites, 3)
+    for (const [relative, bytes] of before) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+    assert.equal(statusForHost(hostOptions).enabled, true)
+  })
+  check('restore recovers the exact original bytes for all three targets', () => {
+    assert.equal(run('--restore', { ...options, stateDir: hostStateDir }).state, 'restored')
+    for (const [relative, bytes] of originalBytes) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+  })
+  check('structural mismatch refuses the entire write plan', () => {
+    const target = path.join(packageRoot, 'src/client/skeleton/InputBar.tsx')
+    fs.writeFileSync(target, `${fs.readFileSync(target, 'utf8')}\nconst onToggleCommandMenu = () => {};\n`)
+    const before = new Map([...originalBytes].map(([relative]) => [relative, fs.readFileSync(path.join(packageRoot, relative))]))
+    assert.throws(() => run('--apply', options), /Expected one AST target/)
+    for (const [relative, bytes] of before) assert.deepEqual(fs.readFileSync(path.join(packageRoot, relative)), bytes)
+  })
+  const legacyStateDir = path.join(installFixture, 'legacy')
+  const importedStateDir = path.join(installFixture, 'imported')
+  const legacyFiles = [...originalBytes].map(([relative, original]) => {
+    const result = plans.find(plan => plan.relative === relative).result
+    const backup = path.join(legacyStateDir, 'originals', relative)
+    fs.mkdirSync(path.dirname(backup), { recursive: true })
+    fs.writeFileSync(backup, original)
+    fs.writeFileSync(path.join(packageRoot, relative), result)
+    return { relative, before: hash(original), after: hash(result) }
+  })
+  const legacyRecord = { install: installRoot, state: 'applied', files: legacyFiles }
+  fs.writeFileSync(path.join(legacyStateDir, 'deployment.json'), JSON.stringify(legacyRecord))
+  const legacyOptions = { ...options, stateDir: importedStateDir, legacyStateDir }
+  check('legacy import refuses one mismatched current target without creating a new record', () => {
+    const target = path.join(packageRoot, legacyFiles[1].relative)
+    const original = fs.readFileSync(target)
+    fs.appendFileSync(target, '\n// external change\n')
+    try { assert.throws(() => run('--apply', legacyOptions), /Legacy deployment ownership mismatch/) }
+    finally { fs.writeFileSync(target, original) }
+    assert.equal(fs.existsSync(path.join(importedStateDir, 'deployment.json')), false)
+  })
+  check('legacy import refuses a backup/hash mismatch without modifying targets', () => {
+    const backup = path.join(legacyStateDir, 'originals', legacyFiles[0].relative)
+    const original = fs.readFileSync(backup)
+    fs.appendFileSync(backup, '\n// corrupt backup\n')
+    try { assert.throws(() => run('--apply', legacyOptions), /Legacy deployment ownership mismatch/) }
+    finally { fs.writeFileSync(backup, original) }
+    assert.equal(fs.existsSync(path.join(importedStateDir, 'deployment.json')), false)
+  })
+  check('legacy import requires the precise transform even when current and after hashes agree', () => {
+    const target = path.join(packageRoot, legacyFiles[1].relative)
+    const original = fs.readFileSync(target)
+    fs.appendFileSync(target, '\n// unrelated modification\n')
+    const forged = structuredClone(legacyRecord)
+    forged.files[1].after = hash(fs.readFileSync(target))
+    fs.writeFileSync(path.join(legacyStateDir, 'deployment.json'), JSON.stringify(forged))
+    try { assert.throws(() => run('--apply', legacyOptions), /Legacy deployment ownership mismatch/) }
+    finally {
+      fs.writeFileSync(target, original)
+      fs.writeFileSync(path.join(legacyStateDir, 'deployment.json'), JSON.stringify(legacyRecord))
+    }
+    assert.equal(fs.existsSync(path.join(importedStateDir, 'deployment.json')), false)
+  })
+  check('strict legacy import copies original backups without changing legacy files or live targets', () => {
+    const recordBytes = fs.readFileSync(path.join(legacyStateDir, 'deployment.json'))
+    assert.equal(run('--apply', legacyOptions).changed, false)
+    const imported = JSON.parse(fs.readFileSync(path.join(importedStateDir, 'deployment.json'), 'utf8'))
+    assert.equal(imported.format, 2)
+    for (const entry of imported.files) {
+      assert.deepEqual(fs.readFileSync(path.join(importedStateDir, entry.backup)), originalBytes.get(entry.relative))
+      assert.deepEqual(fs.readFileSync(path.join(legacyStateDir, 'originals', entry.relative)), originalBytes.get(entry.relative))
+      assert.equal(hash(fs.readFileSync(path.join(packageRoot, entry.relative))), entry.after)
+    }
+    assert.deepEqual(fs.readFileSync(path.join(legacyStateDir, 'deployment.json')), recordBytes)
+  })
+  check('a current format2 record is never replaced by legacy import', () => {
+    const current = fs.readFileSync(path.join(importedStateDir, 'deployment.json'))
+    fs.writeFileSync(path.join(legacyStateDir, 'deployment.json'), '{}')
+    assert.equal(run('--apply', legacyOptions).changed, false)
+    assert.deepEqual(fs.readFileSync(path.join(importedStateDir, 'deployment.json')), current)
+  })
+} finally {
+  fs.rmSync(installFixture, { recursive: true, force: true })
+}
 console.log(`Passed ${checks} checks. Device keyboard and menu insertion still require the running UI.`)

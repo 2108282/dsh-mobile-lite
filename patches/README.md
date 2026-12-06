@@ -1,14 +1,22 @@
-# 同会话短暂重连：保留最后成功显示
+# dsh-mobile-lite 宿主补丁
 
-## 历史会话编辑器焦点补丁（1.0.11）
+## 历史会话与菜单输入法保护（1.0.14 手动设置开关）
 
-仅支持 **DSH 0.2.3-alpha.3**。本版在同一 `command-menu-focus.mjs` 部署事务中保留 1.0.10 菜单补丁，并增加 `ComposerContentEditable.tsx` 及对应 `lib/client.js` 的绑定保护；不叠加第二份浏览器产物备份。
+在已有「设置 → Mobile Lite」中打开“启用输入法保护”后，`src/index.ts` 的受认证操作接口使用当前 `profileContext.installAnchor` 确定 DSH 安装根目录，并使用 `clientModules.clientPath('@deepseek-ai/dsh-client-ui-conversation')` 锁定实际发布的 conversation bundle。没有按 DSH 版本字符串白名单放行；准入依据是下述精确 AST 形状、唯一目标和当前 bundle 路径一致。关闭开关校验后恢复原始备份，操作后均需刷新页面。开关作用于整个 DSH 安装，同一安装的多个 profile 共用磁盘补丁。
+
+三个目标仍由原有变换处理：`InputBar.tsx` 保存“+”按钮操作前的 caret 范围并将焦点移到按钮；编辑器绑定逻辑在 `setRootElement` 时临时禁用编辑能力，再恢复此前状态；浏览器 bundle 同时应用上述两项。本次没有替换输入法方案或更改原焦点行为。
+
+所有三个文件先完成结构转换与写入前哈希复核，再记录备份和候选。每个文件在同目录临时文件内完整写入、校验哈希，再复核目标哈希并原子替换。应用及恢复中途失败均尝试回滚已替换的前序目标。脚本按安装路径加锁，重复执行幂等；每次显式开关操作确认完成后均调用当前 Host 的 `clientModules.rebuilt()`，包括磁盘文件原本已处于请求状态的情况。目标缺失、多个候选、未知结构、已有补丁标记但没有匹配备份、目标在检查后变化时均拒绝覆盖。状态记录和备份保存在 DSH home 下 `.dsh-mobile-lite/<安装根哈希>/command-menu-focus/`，跨同一 DSH home 的多个 profile 共用。
+
+没有自动注入钩子，也不订阅模块图或 rebuild 事件。输入法保护在插件激活时仅注册接口；打开设置及“刷新状态”仅 GET `/plugins/dsh-mobile-lite/command-menu-focus-status`，不创建备份或写入宿主。显式操作开关才向 `/plugins/dsh-mobile-lite/command-menu-focus` POST `{ enabled: boolean }`；接口要求认证、同源 JSON 和专用请求头。宿主升级覆盖补丁后需重新打开开关，不会在启动时自动重应用。资源更新失败时可点击“重试生效”，重复同一目标状态操作。既有重连显示补丁的四包缓存刷新保留，不执行文件注入。手动候选、应用及回退命令仍可用于维护。
+
+当前 root 绑定行为解释及 named slots 的兼容边界仍沿用 1.0.11 文档：
 
 Session 复用的 Lexical 编辑器保留模型选区；`setRootElement` 绑定 DOM 时会直接提交完整重绘，绕过普通编辑器 update 的外部选区保护。同步 DOM 选区可能使 Android WebView 聚焦输入框并唤起输入法。移动插件样式存在且匹配 `(max-width: 1023px) and (pointer: coarse)` 时，本补丁在绑定前移除输入节点自身继承的焦点，保存编辑能力、暂时关闭编辑能力完成 root 绑定，再用 `finally` 恢复。原有 editable prop 同步 effect 保持不变。解绑时仅移除该输入节点自身的焦点；不抢其他控件焦点，不清除模型选区、草稿和撤销历史，不修改用户点击输入框及键盘导航的处理器。桌面和插件停用时沿用原绑定路径。
 
 本实现针对当前 Composer 使用的节点；未使用 Lexical named slots。未来增加 named slots 或升级宿主时，须重新检查 `setEditable` 是否会额外触发选区同步。仅跳过 selection focus 的 tag 不足以阻止 Chromium 设置 DOM 选区时的隐式聚焦；提前进行空 update 的 tag 也可能在 root 绑定前被消费。
 
-升级本机已有 1.0.10 部署时，先运行未修改旧脚本的 `--restore`，核对所有目标回到记录的 `before`，再完整归档旧脚本、部署记录、`originals/`、`staged/` 和验证记录。本次归档在 `command-menu-focus.local/archive/v1.0.10/`，仍保留更早的 1.0.9 归档。禁止直接改写旧记录的 `after` 绕过检查。无已有部署的安装可直接使用新脚本。
+旧手动记录仅在三个当前文件都严格匹配旧 `after`、每个原始备份都匹配 `before`、原有 transform 结果与当前字节完全一致时，才可在显式操作中复制到新 home 状态。只读状态检查不迁移。绝不改写旧记录或备份，也不覆盖已存在的新记录；不满足全部条件则拒绝。每轮更新使用唯一备份目录并将旧记录归档，禁止覆盖原始备份。
 
 ```bash
 npm run patch:command-menu
@@ -18,15 +26,15 @@ npm run patch:command-menu:apply
 npm run build
 ```
 
-随后通过插件管理重新加载移动插件并刷新现有页面。回退仍使用 `node patches/command-menu-focus.mjs --restore`，统一恢复全部三个目标；再重新加载插件并刷新页面。所有原始备份和候选仅存本机，不发布。源码 AST 及布局 effect 的唯一形状必须吻合；版本、哈希和排他锁保护与菜单补丁相同。
+默认无参数只生成候选，`--apply` 写入当前安装，`--restore` 在目标哈希仍与该记录吻合时恢复备份。设置开关不依赖手动运行这些命令；命令行不会替当前 Host 发布资源，需另外通过 `clientModules.rebuilt()` 更新 bundle 并刷新页面。
 
-自动检查包含 47 项菜单/部署保护检查和 28 项绑定生命周期检查：直接执行真实源码与浏览器产物中的 effect 回调，用测试替身核对绑定顺序、移动/桌面/停用分支、外部焦点、编辑能力恢复、异常恢复和解绑流程，并检查修改范围及语法。它们不能证明 Android 输入法、真实 DOM 选区及非空草稿光标的实机表现。
+回归覆盖原菜单处理器、root 绑定生命周期、无固定版本门槛的显式应用、幂等、原子写/恢复失败回滚、严格旧记录导入、只读状态零写入、认证接口契约及客户端 GET/POST 传输。所有临时安装和接口替身测试均不能证明 Android 输入法、真实 DOM 选区及非空草稿光标的实机表现。
 
-本机部署：三个安装目标 SHA-256 均吻合新记录，重复 apply 正确返回已应用；原 1.0.10 菜单变换与归档逐字节一致。插件管理重新加载返回 `application: applied`、无警告，Host 入口包含 conversation 的 `clientModules.rebuilt`。构建、`git diff --check` 和 26 文件的发布白名单检查通过。手机前台已切到其他应用，本次未切回或刷新 DSH，因此历史会话重新打开、输入法及非空草稿恢复尚未列为实机通过；返回 DSH 后须刷新现有页面一次再验收。本机详情保存在不发布的 `command-menu-focus.local/verification.json`。
+在实际安装上应用前，需先运行回归测试和构建；当前会话尚未完成 Android IME 实机验证。
 
 ## 命令菜单焦点补丁（1.0.10）
 
-此补丁独立于下方的旧版重连补丁，仅支持 **DSH 0.2.3-alpha.3**；不要为使用本功能运行旧版重连补丁。
+此为 1.0.10 的历史说明。1.0.14 保留下述转换逻辑，但由设置开关显式触发，根据唯一 AST 结构应用，不再以 `0.2.3-alpha.3` 版本字符串作为准入条件。
 
 - `command-menu-focus.mjs` 仅修改宿主 `dsh-client-ui-conversation` 的 `InputBar.tsx` 和对应 `lib/client.js` 中“+”按钮的处理器及专用插入范围引用。共享工具栏处理器、菜单选中回调和草稿写入保持不变。
 - 插件样式标记存在且匹配 `(max-width: 1023px) and (pointer: coarse)` 时，主指针按下“+”先保存 Lexical 模型插入范围，再阻止默认行为并将焦点移至按钮。鼠标兼容事件保留同一范围，点击用该范围切换菜单，取消指针操作时清除快照。这样也覆盖编辑器仍有 DOM 焦点但输入法已手动收起的情况；已打开的输入法会随焦点转移收起。桌面和插件停用时沿用原逻辑。
