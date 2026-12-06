@@ -122,6 +122,14 @@ export function installTextWidth(ctx: ClientContext): void {
     h('h2', { style: { margin: 0, fontSize: '18px' } }, '移动端正文宽度'),
     h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
       '默认关闭。打开开关、输入宽度，点击“应用”后生效；关闭开关立即恢复 DSH 布局。设置仅保存在当前浏览器。'),
+    h('p', {
+      style: {
+        margin: 0, padding: '10px 12px', borderLeft: '3px solid var(--dsw-alias-border-l2)',
+        background: 'var(--dsw-alias-bg-layer-2)', color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6,
+      },
+    },
+      h('strong', { style: { color: 'var(--dsw-alias-label-primary)' } }, '历史会话输入法保护当前未启用。'),
+      '旧保护逻辑仍依赖仅支持 DSH 0.2.3-alpha.3 的宿主补丁；插件没有经过验证的官方自动注入接口，因此不会自行修改 DSH 安装文件。'),
     h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '40px' } },
       h('input', {
         type: 'checkbox', role: 'switch', checked: enabled, 'aria-checked': enabled,
@@ -161,6 +169,6 @@ export function installTextWidth(ctx: ClientContext): void {
 
   const slots = ctx.get('slots') as Slots | undefined
   if (slots !== undefined) ctx.effect(() => slots.inject('settings.section', () => slots.register({
-    name: 'settings.section', id: 'mobile-text-width', order: 26, label: '正文宽度',
+    name: 'settings.section', id: 'mobile-text-width', order: 26, label: 'Mobile Lite',
   }, TextWidthSettings)), 'dsh-mobile-lite: text width settings page')
 }
