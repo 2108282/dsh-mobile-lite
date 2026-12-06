@@ -3,6 +3,9 @@ import type { ClientContext } from '@deepseek-ai/dsh-client-runtime/client'
 import { MOBILE_QUERY } from './phone-chrome.ts'
 import { requestFocusProtection, type FocusProtectionStatus } from './focus-protection.ts'
 
+// Injected from package.json by the client bundler.
+declare const __DSH_MOBILE_LITE_VERSION__: string
+const SETTINGS_LABEL = `Mobile Lite v${__DSH_MOBILE_LITE_VERSION__}`
 const STORAGE_KEY = 'dsh-mobile-lite.text-width'
 const FLOW = '[data-chat-flow]:not([data-chat-flow] [data-chat-flow])'
 const CHAT = '[data-slot="main"] [data-conversation-content][data-conversation-region="chat"] [data-conversation-scroll]'
@@ -126,6 +129,8 @@ export function installTextWidth(ctx: ClientContext): void {
     return h('section', { style: { display: 'flex', flexDirection: 'column', gap: '12px' } },
       h('h2', { style: { margin: 0, fontSize: '18px' } }, '历史会话与菜单输入法保护'),
       h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
+        '宿主适配已验证：DSH 0.2.3-alpha.4（结构与接口检查）；Android 输入法实机效果待验证。其他宿主版本会在注入前校验结构。'),
+      h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
         '避免打开历史会话或“+”菜单时自动弹出输入法，点击输入框仍可正常输入。打开时备份并注入，关闭时安全恢复。操作后请刷新页面；此设置作用于当前 DSH 安装。'),
       h('label', { style: { display: 'flex', alignItems: 'center', gap: '8px', minHeight: '40px' } },
         h('input', {
@@ -193,6 +198,7 @@ export function installTextWidth(ctx: ClientContext): void {
     return h('section', {
       style: { display: 'flex', flexDirection: 'column', gap: '16px', maxWidth: '680px', paddingBottom: '24px' },
     },
+    h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)' } }, `当前插件：${SETTINGS_LABEL}`),
     h(FocusProtectionSettings),
     h('h2', { style: { margin: 0, fontSize: '18px' } }, '移动端正文宽度'),
     h('p', { style: { margin: 0, color: 'var(--dsw-alias-label-secondary)', lineHeight: 1.6 } },
@@ -236,6 +242,6 @@ export function installTextWidth(ctx: ClientContext): void {
 
   const slots = ctx.get('slots') as Slots | undefined
   if (slots !== undefined) ctx.effect(() => slots.inject('settings.section', () => slots.register({
-    name: 'settings.section', id: 'mobile-text-width', order: 26, label: 'Mobile Lite',
+    name: 'settings.section', id: 'mobile-text-width', order: 26, label: SETTINGS_LABEL,
   }, TextWidthSettings)), 'dsh-mobile-lite: text width settings page')
 }
